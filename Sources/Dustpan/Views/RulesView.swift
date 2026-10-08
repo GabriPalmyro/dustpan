@@ -21,7 +21,7 @@ struct RulesView: View {
             } header: {
                 Text("Rules")
             } footer: {
-                Text("Rules run in the background while Dustpan is in the menu bar. \"When space is low\" uses the threshold from Settings. Everything starts off — turn on what you trust.")
+                Text("Rules run in the background while Dustpan is in the menu bar. \"When space is low\" uses the threshold from Settings. Only regenerable things start on; installers stay off because they're your files.")
                     .foregroundStyle(.secondary)
             }
 
@@ -45,10 +45,11 @@ private struct RuleRow: View {
         HStack(spacing: 12) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(rule.title).lineLimit(1)
-                if rule.id == AutoCleanRule.installersID {
+                if rule.hasDayCount {
+                    let isInstallers = rule.id == AutoCleanRule.installersID
                     HStack(spacing: 4) {
-                        Text("Older than \(rule.olderThanDays) days")
-                        Stepper("", value: $rule.olderThanDays, in: 7...365, step: 7)
+                        Text(isInstallers ? "Older than \(rule.olderThanDays) days" : "No commits for \(rule.olderThanDays)+ days · build, .build, .next")
+                        Stepper("", value: $rule.olderThanDays, in: isInstallers ? 7...365 : 1...60, step: isInstallers ? 7 : 1)
                             .labelsHidden()
                             .controlSize(.mini)
                     }

@@ -80,7 +80,7 @@ public final class SystemSampler: @unchecked Sendable {
         return (used, Int64(stats.free_count) * page)
     }
 
-    static func swapUsed() -> Int64 {
+    public static func swapUsed() -> Int64 {
         var usage = xsw_usage()
         var size = MemoryLayout<xsw_usage>.size
         guard sysctlbyname("vm.swapusage", &usage, &size, nil, 0) == 0 else { return 0 }

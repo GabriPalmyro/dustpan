@@ -11,7 +11,7 @@ public struct AutoCleanRule: Codable, Identifiable, Hashable, Sendable {
     public let id: String
     public var enabled: Bool
     public var schedule: Schedule
-    /// Installers only: leave anything newer than this alone.
+    /// Installers: leave anything newer than this alone. Project builds: how long a project must sit idle.
     public var olderThanDays: Int
     public var lastRun: Date?
 
@@ -24,10 +24,15 @@ public struct AutoCleanRule: Codable, Identifiable, Hashable, Sendable {
     }
 
     public static let installersID = "installers"
+    public static let projectBuildsID = "project-builds"
+
+    /// Rules with a day count the user can tune.
+    public var hasDayCount: Bool { id == Self.installersID || id == Self.projectBuildsID }
 
     public var title: String {
         switch id {
         case Self.installersID: "Old installers → Trash"
+        case Self.projectBuildsID: "Build folders in idle projects & worktrees"
         case "simulator-logs": "Simulator logs & test attachments"
         case "simulators-unavailable": "Unavailable simulators"
         default: JunkCatalog.target(id: id)?.title ?? id
@@ -43,17 +48,20 @@ public struct AutoCleanRule: Codable, Identifiable, Hashable, Sendable {
         }
     }
 
-    /// Opt-in. Nothing is cleaned automatically until the user flips a switch.
+    /// Regenerable-only rules start on: an opt-in cleaner that nobody opts into never cleans anything.
+    /// Installers go to the Trash but are still the user's files, so they stay off.
     public static let defaults: [AutoCleanRule] = [
-        AutoCleanRule(id: "xcode-derived-data"),
-        AutoCleanRule(id: "simulator-logs"),
-        AutoCleanRule(id: "simulators-unavailable"),
-        AutoCleanRule(id: "coresim-logs"),
-        AutoCleanRule(id: "gradle", schedule: .whenLow),
-        AutoCleanRule(id: "js-caches", schedule: .whenLow),
-        AutoCleanRule(id: "homebrew"),
-        AutoCleanRule(id: "cocoapods", schedule: .whenLow),
-        AutoCleanRule(id: "app-logs"),
+        AutoCleanRule(id: projectBuildsID, enabled: true, schedule: .daily, olderThanDays: 3),
+        AutoCleanRule(id: "xcode-derived-data", enabled: true),
+        AutoCleanRule(id: "simulator-logs", enabled: true),
+        AutoCleanRule(id: "simulators-unavailable", enabled: true),
+        AutoCleanRule(id: "coresim-logs", enabled: true),
+        AutoCleanRule(id: "dart-analyzer", enabled: true, schedule: .whenLow),
+        AutoCleanRule(id: "gradle", enabled: true, schedule: .whenLow),
+        AutoCleanRule(id: "js-caches", enabled: true, schedule: .whenLow),
+        AutoCleanRule(id: "homebrew", enabled: true),
+        AutoCleanRule(id: "cocoapods", enabled: true, schedule: .whenLow),
+        AutoCleanRule(id: "app-logs", enabled: true),
         AutoCleanRule(id: installersID, olderThanDays: 30),
     ]
 
@@ -78,6 +86,10 @@ public enum AutoCleaner {
                 .filter { $0.kind != .macOSInstaller && ($0.file.modified ?? now) < cutoff }
                 .map(\.file.url)
             return Outcome(ruleID: rule.id, result: Cleaner.trash(old))
+        }
+        if rule.id == AutoCleanRule.projectBuildsID {
+            let idle = ProjectArtifactScanner.idleBuildOutput(ProjectArtifactScanner.scan(), idleDays: rule.olderThanDays, now: now)
+            return Outcome(ruleID: rule.id, result: Cleaner.delete(idle.map(\.url)))
         }
         guard let item = JunkScanner.item(id: rule.id), item.action != .manual else {
             return Outcome(ruleID: rule.id, result: CleanResult())

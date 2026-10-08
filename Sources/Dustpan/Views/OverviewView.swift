@@ -10,7 +10,12 @@ struct OverviewView: View {
                 if !state.hasFullDiskAccess { FullDiskAccessBanner() }
 
                 if let disk = state.disk {
-                    DiskSummary(disk: disk, health: state.health)
+                    VStack(alignment: .leading, spacing: 6) {
+                        DiskSummary(disk: disk, health: state.health)
+                        if let rate = state.trend.dailyConsumption() {
+                            TrendLine(rate: rate, daysUntilLow: state.daysUntilLow)
+                        }
+                    }
                 }
 
                 VStack(alignment: .leading, spacing: 12) {
@@ -49,6 +54,25 @@ struct OverviewView: View {
         }
         .navigationTitle("Overview")
         .task { state.refreshDisk() }
+    }
+}
+
+private struct TrendLine: View {
+    let rate: Int64
+    let daysUntilLow: Double?
+
+    private var urgent: Bool { (daysUntilLow ?? .infinity) < 7 }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "chart.line.downtrend.xyaxis")
+            Text("Using ~\(rate.formattedBytes)/day this week")
+            if let days = daysUntilLow {
+                Text("· low on space in ~\(Int(days.rounded(.up))) day(s)")
+            }
+        }
+        .font(.caption)
+        .foregroundStyle(urgent ? .orange : .secondary)
     }
 }
 

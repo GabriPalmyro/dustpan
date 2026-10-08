@@ -73,6 +73,11 @@ final class AppState {
 
     private var monitor: Task<Void, Never>?
 
+    var trend = DiskTrend(samples: Preferences.diskSamples)
+
+    /// Swap lives on the startup disk. Past this, it's worth calling out as a space consumer.
+    static let notableSwap: Int64 = .gigabytes(4)
+
     var health: DiskHealth {
         guard let disk else { return .healthy }
         return DiskHealth(available: disk.available, threshold: Preferences.threshold)
@@ -92,12 +97,39 @@ final class AppState {
         }
     }
 
-    /// One monitoring pass: refresh capacity, run due rules, alert if space is low.
+    /// One monitoring pass: refresh capacity, record the trend, run due rules, alert if space is low
+    /// or about to be.
     func tick() async {
         refreshDisk()
+        recordSample()
         let low = health != .healthy
         await runDueRules(spaceIsLow: low)
-        if low { await alertLowSpaceIfNeeded() }
+        if low { await alertLowSpaceIfNeeded() } else { alertTrendIfNeeded() }
+    }
+
+    private func recordSample() {
+        guard let disk else { return }
+        let samples = DiskTrend.record(DiskSample(date: .now, available: disk.available), into: Preferences.diskSamples)
+        Preferences.diskSamples = samples
+        trend = DiskTrend(samples: samples)
+    }
+
+    /// Days until the low-space threshold at the current pace, when that's soon enough to matter.
+    var daysUntilLow: Double? {
+        guard let disk, let days = trend.daysUntil(Preferences.threshold, available: disk.available) else { return nil }
+        return days
+    }
+
+    private func alertTrendIfNeeded() {
+        guard Preferences.notificationsEnabled, let disk, let rate = trend.dailyConsumption(),
+              let days = daysUntilLow, days < 7 else { return }
+        if let last = Preferences.lastTrendAlert, Date.now.timeIntervalSince(last) < 24 * 3600 { return }
+        Notifier.shared.post(
+            id: "disk-trend",
+            title: "Disk filling up fast",
+            body: "Using ~\(rate.formattedBytes)/day. At this pace you'll be under \(Preferences.threshold.formattedBytes) free in \(Int(days.rounded(.up))) day(s). \(disk.available.formattedBytes) free now."
+        )
+        Preferences.lastTrendAlert = .now
     }
 
     func refreshDisk() {
@@ -113,7 +145,9 @@ final class AppState {
         await scanJunk()
         let top = junk.filter(\.isCleanable).prefix(3)
         let reclaimable = junk.filter(\.isCleanable).reduce(0) { $0 + $1.size }
-        let tips = top.map { "\($0.title) \($0.size.formattedBytes)" }.joined(separator: " · ")
+        var tips = top.map { "\($0.title) \($0.size.formattedBytes)" }.joined(separator: " · ")
+        let swap = SystemSampler.swapUsed()
+        if swap >= Self.notableSwap { tips += ". Swap is also using \(swap.formattedBytes) — quit heavy apps or restart" }
 
         Notifier.shared.post(
             id: "low-space",
@@ -233,6 +267,13 @@ final class AppState {
     var recommendations: [Recommendation] {
         var result: [Recommendation] = junk.filter(\.isCleanable).prefix(4).map {
             Recommendation(id: $0.id, destination: .junk, title: $0.title, detail: $0.tip, size: $0.size)
+        }
+        let swap = SystemSampler.swapUsed()
+        if swap >= Self.notableSwap {
+            result.append(Recommendation(id: "swap", destination: .activity,
+                                         title: "Swap is using \(swap.formattedBytes) of disk",
+                                         detail: "macOS writes memory to disk when RAM runs short. Quitting heavy apps (simulators, Docker, browsers) or restarting gives the space back.",
+                                         size: swap))
         }
         let installerTotal = installers.reduce(0) { $0 + $1.file.size }
         if installerTotal > .megabytes(100) {

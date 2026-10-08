@@ -9,9 +9,13 @@ public struct ProjectArtifact: Identifiable, Hashable, Sendable {
     /// Last time the project was worked on (last commit/checkout, falling back to the folder's mtime).
     public let lastTouched: Date?
     public let isGitWorktree: Bool
+    /// Newest write near the top of the folder — a build that ran recently. Only measured for build output.
+    public var lastBuilt: Date? = nil
 
     public var kind: String { url.lastPathComponent }
     public var regenerateHint: String { ProjectArtifactScanner.rules[kind]?.hint ?? "" }
+    /// Compiled output, rebuilt offline by the next build. Dependencies (node_modules, Pods…) need a network install.
+    public var isBuildOutput: Bool { ProjectArtifactScanner.buildOutputKinds.contains(kind) }
 
     public func idleDays(now: Date = .now) -> Int? {
         lastTouched.map { Calendar.current.dateComponents([.day], from: $0, to: now).day ?? 0 }
@@ -37,6 +41,33 @@ public enum ProjectArtifactScanner {
         ".next":        Rule(markers: ["package.json"], hint: "next build"),
         "DerivedData":  Rule(markers: [], hint: "rebuilt by Xcode"),
     ]
+
+    static let buildOutputKinds: Set<String> = ["build", ".build", ".next", "DerivedData"]
+
+    /// Hidden folders that hold git worktrees (`repo/.worktrees/…`, `repo/.claude/worktrees/…`).
+    /// Every other hidden folder is skipped.
+    static let hiddenWorktreeContainers: Set<String> = [".worktrees", ".claude"]
+
+    /// Build output in projects nobody has committed to or checked out for `idleDays`.
+    /// Open-PR worktrees count too: a branch waiting for review doesn't need its 6 GB `build/`.
+    /// A `main` checkout nobody commits to can still be built every day, so a recent build counts as activity too.
+    public static func idleBuildOutput(_ artifacts: [ProjectArtifact], idleDays: Int, now: Date = .now) -> [ProjectArtifact] {
+        let cutoff = now.addingTimeInterval(-Double(idleDays) * 86_400)
+        return artifacts.filter {
+            $0.isBuildOutput && ($0.idleDays(now: now) ?? 0) >= idleDays && ($0.lastBuilt ?? .distantPast) < cutoff
+        }
+    }
+
+    /// Newest modification among the folder and its first two levels (`build/ios/Debug-iphonesimulator`…).
+    static func lastBuilt(_ folder: URL) -> Date? {
+        var newest = FileWalker.modificationDate(of: folder)
+        for child in FileWalker.children(of: folder) {
+            for url in [child] + FileWalker.children(of: child) {
+                if let date = FileWalker.modificationDate(of: url), date > (newest ?? .distantPast) { newest = date }
+            }
+        }
+        return newest
+    }
 
     public static var defaultRoots: [URL] {
         ["Desktop", "Documents", "Developer", "Projects", "Code", "src"]
@@ -70,10 +101,12 @@ public enum ProjectArtifactScanner {
                     enumerator.skipDescendants()
                     let size = FileWalker.allocatedSize(of: url)
                     guard size >= minimumSize else { continue }
-                    found.append(ProjectArtifact(url: url, project: project, size: size,
-                                                 lastTouched: lastTouched(project),
-                                                 isGitWorktree: isWorktree(project)))
-                } else if name.hasPrefix(".") {
+                    var artifact = ProjectArtifact(url: url, project: project, size: size,
+                                                   lastTouched: lastTouched(project),
+                                                   isGitWorktree: isWorktree(project))
+                    if artifact.isBuildOutput { artifact.lastBuilt = lastBuilt(url) }
+                    found.append(artifact)
+                } else if name.hasPrefix("."), !hiddenWorktreeContainers.contains(name) {
                     // Hidden folders (.git, .cache, .venv…) never contain projects worth descending into.
                     enumerator.skipDescendants()
                 }

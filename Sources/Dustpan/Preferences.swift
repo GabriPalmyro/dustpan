@@ -11,6 +11,8 @@ enum Pref {
     static let staleProjectDays = "staleProjectDays"
     static let rules = "autoCleanRules"
     static let lastLowSpaceAlert = "lastLowSpaceAlert"
+    static let lastTrendAlert = "lastTrendAlert"
+    static let diskSamples = "diskSamples"
     static let onboardingDone = "onboardingDone"
 }
 
@@ -38,6 +40,16 @@ enum Preferences {
     static var lastLowSpaceAlert: Date? {
         get { store.object(forKey: Pref.lastLowSpaceAlert) as? Date }
         set { store.set(newValue, forKey: Pref.lastLowSpaceAlert) }
+    }
+
+    static var lastTrendAlert: Date? {
+        get { store.object(forKey: Pref.lastTrendAlert) as? Date }
+        set { store.set(newValue, forKey: Pref.lastTrendAlert) }
+    }
+
+    static var diskSamples: [DiskSample] {
+        get { store.data(forKey: Pref.diskSamples).flatMap { try? JSONDecoder().decode([DiskSample].self, from: $0) } ?? [] }
+        set { store.set(try? JSONEncoder().encode(newValue), forKey: Pref.diskSamples) }
     }
 
     static var rules: [AutoCleanRule] {

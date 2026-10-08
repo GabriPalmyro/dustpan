@@ -122,6 +122,71 @@ final class DustpanCoreTests: XCTestCase {
         XCTAssertEqual(ProjectArtifactScanner.gitDirectory(root.appendingPathComponent("wt")).path, "/tmp/repo/.git/worktrees/wt")
     }
 
+    func testFindsWorktreesInsideHiddenContainers() throws {
+        try write("repo/.worktrees/feat/x/pubspec.yaml", bytes: 2)
+        try write("repo/.worktrees/feat/x/build/app.bin", bytes: 10_000)
+        try write("repo/.cache/pubspec.yaml", bytes: 2)
+        try write("repo/.cache/build/app.bin", bytes: 10_000)     // other hidden folders stay skipped
+
+        let found = ProjectArtifactScanner.scan(roots: [root], minimumSize: 1)
+        XCTAssertEqual(found.map(\.project.lastPathComponent), ["x"])
+    }
+
+    func testIdleBuildOutputLeavesDependenciesAndActiveProjects() {
+        let now = Date()
+        func artifact(_ kind: String, idle days: Double, builtDaysAgo built: Double? = nil) -> ProjectArtifact {
+            ProjectArtifact(url: URL(fileURLWithPath: "/p\(kind)\(days)\(built ?? -1)/\(kind)"), project: URL(fileURLWithPath: "/p"),
+                            size: 1, lastTouched: now.addingTimeInterval(-days * 86_400), isGitWorktree: true,
+                            lastBuilt: now.addingTimeInterval(-(built ?? days) * 86_400))
+        }
+        let all = [artifact("build", idle: 5), artifact("build", idle: 1),
+                   artifact("build", idle: 8, builtDaysAgo: 0),   // main checkout, no commits but built today
+                   artifact("node_modules", idle: 30), artifact(".dart_tool", idle: 30)]
+        let idle = ProjectArtifactScanner.idleBuildOutput(all, idleDays: 3, now: now)
+        XCTAssertEqual(idle.map(\.kind), ["build"])
+        XCTAssertEqual(idle.first?.idleDays(now: now), 5)
+    }
+
+    // MARK: Simulators
+
+    func testOrphanRuntimeIsAVolumeSimctlDoesNotList() throws {
+        let volumes = root.appendingPathComponent("Volumes")
+        try write("Volumes/iOS_23C54/a", bytes: 10)
+        try write("Volumes/iOS_22D8075/a", bytes: 10)
+
+        let item = try XCTUnwrap(SimulatorScanner.orphanRuntimesItem(volumes: volumes, registeredBuilds: ["23C54"]))
+        XCTAssertEqual(item.paths.map(\.lastPathComponent), ["iOS_22D8075"])
+        XCTAssertFalse(item.isCleanable, "SIP-protected — Dustpan only explains")
+        XCTAssertNil(SimulatorScanner.orphanRuntimesItem(volumes: volumes, registeredBuilds: ["23C54", "22D8075"]))
+    }
+
+    // MARK: Disk trend
+
+    func testTrendCountsOnlyDropsSoCleanupsDontHideGrowth() {
+        let now = Date()
+        let day: TimeInterval = 86_400
+        let samples = [
+            DiskSample(date: now.addingTimeInterval(-4 * day), available: .gigabytes(100)),
+            DiskSample(date: now.addingTimeInterval(-2 * day), available: .gigabytes(80)),
+            DiskSample(date: now.addingTimeInterval(-1 * day), available: .gigabytes(110)),  // cleanup
+            DiskSample(date: now, available: .gigabytes(90)),
+        ]
+        let trend = DiskTrend(samples: samples)
+        XCTAssertEqual(trend.dailyConsumption(now: now), .gigabytes(10))     // 40 GB over 4 days
+        XCTAssertEqual(trend.daysUntil(.gigabytes(20), available: .gigabytes(90), now: now), 7)
+    }
+
+    func testTrendNeedsADayOfDataAndRecordThrottles() {
+        let now = Date()
+        var samples = DiskTrend.record(DiskSample(date: now.addingTimeInterval(-600), available: 10), into: [])
+        samples = DiskTrend.record(DiskSample(date: now, available: 5), into: samples)
+        XCTAssertEqual(samples.count, 1, "one sample per hour")
+        XCTAssertNil(DiskTrend(samples: samples).dailyConsumption(now: now))
+
+        let old = DiskSample(date: now.addingTimeInterval(-20 * 86_400), available: 1)
+        XCTAssertEqual(DiskTrend.record(DiskSample(date: now, available: 2), into: [old]).map(\.available), [2])
+    }
+
     // MARK: Installers
 
     func testFindsInstallers() throws {
@@ -152,16 +217,17 @@ final class DustpanCoreTests: XCTestCase {
         XCTAssertFalse(rule.isDue(now: now, spaceIsLow: true))
     }
 
-    func testRulesAreOffByDefaultAndMergeKeepsUserChoices() {
-        XCTAssertTrue(AutoCleanRule.defaults.allSatisfy { !$0.enabled })
-        let saved = [AutoCleanRule(id: "homebrew", enabled: true, schedule: .daily)]
+    func testOnlyRegenerableRulesStartOnAndMergeKeepsUserChoices() {
+        XCTAssertEqual(AutoCleanRule.defaults.filter { !$0.enabled }.map(\.id), [AutoCleanRule.installersID],
+                       "installers are the user's files — never auto-trashed unless opted in")
+        let saved = [AutoCleanRule(id: "homebrew", enabled: false, schedule: .daily)]
         let merged = AutoCleanRule.merged(saved: saved)
         XCTAssertEqual(merged.count, AutoCleanRule.defaults.count)
-        XCTAssertEqual(merged.first { $0.id == "homebrew" }?.enabled, true)
+        XCTAssertEqual(merged.first { $0.id == "homebrew" }?.enabled, false)
     }
 
     func testRuleIdsExistInCatalog() {
-        let known = Set(JunkCatalog.targets.map(\.id) + ["simulator-logs", "simulators-unavailable", AutoCleanRule.installersID])
+        let known = Set(JunkCatalog.targets.map(\.id) + ["simulator-logs", "simulators-unavailable", AutoCleanRule.installersID, AutoCleanRule.projectBuildsID])
         for rule in AutoCleanRule.defaults { XCTAssertTrue(known.contains(rule.id), rule.id) }
     }
 

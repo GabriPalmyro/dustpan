@@ -40,10 +40,10 @@ Built for developer Macs, where the space usually goes to Xcode, simulators, Gra
 |---|---|
 | **Menu bar** | CPU, GPU and memory meters, memory pressure and swap, the apps using the most memory (quit with one click), free disk space and the single biggest win. Optionally shows `CPU 23% MEM 71%` or free space right in the menu bar. |
 | **Notifications** | Warns when free space drops below your threshold (default 20 GB), listing the biggest safe wins. At most every 6 h (3 h when critical). |
-| **Activity** | Live CPU / GPU / memory charts, top apps by memory or CPU with helpers rolled into their app (Chrome's 40 helpers count as Chrome), and dev tools quietly holding RAM — booted simulators, Gradle/Kotlin daemons — with a Stop button. |
+| **Activity** | Live CPU / GPU / memory charts, top apps by memory or CPU with helpers rolled into their app (Chrome's 40 helpers count as Chrome), and dev tools quietly holding RAM — booted simulators, Gradle/Kotlin daemons, the Colima VM behind Docker — with a Stop button. |
 | **Junk** | App caches and logs, Trash, Xcode DerivedData and device support, simulator caches, Gradle, CocoaPods, pub, npm/Yarn/pnpm, Homebrew, SwiftPM, pip. |
 | **Simulators** | Logs and XCUITest attachments inside shut-down simulators — often 5–10 GB each — without erasing the simulator or its apps. Removes unavailable simulators. |
-| **Review manually** | Things Dustpan measures but won't touch, each with the exact command or place to clean it: Xcode archives, simulators, FVM Flutter SDKs, Dart packages, Android emulators, iPhone backups, Docker, simulator runtimes. |
+| **Review manually** | Things Dustpan measures but won't touch, each with the exact command or place to clean it: Xcode archives, simulators, FVM Flutter SDKs, Dart packages, Android emulators, iPhone backups, Docker, simulator runtimes, a downloaded macOS update waiting to install. |
 | **Installers** | `.dmg`, `.pkg`, `.xip`, `.iso`, app builds (`.ipa`, `.apk`, `.aab`) and "Install macOS" apps. Moved to the Trash. |
 | **Duplicates** | Identical files in your personal folders (size → first 64 KB → SHA-256). Keeps the oldest copy by default and never lets you mark every copy. |
 | **Project artifacts** | `node_modules`, `build`, `Pods`, `.dart_tool`, `.gradle`, `.build`, `.next` inside your projects, with how long each project has been idle (last commit/checkout) and the command that regenerates it. Git worktrees are flagged. |

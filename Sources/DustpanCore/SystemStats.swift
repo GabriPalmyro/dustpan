@@ -197,7 +197,32 @@ public enum DevMemoryHogs {
                             tip: "Idle build daemons. Stopping them is harmless — the next build starts a fresh one.",
                             memory: memory, pids: gradle))
         }
+        let vms = Self.javaDaemons(matching: ["limactl hostagent"])
+        if !vms.isEmpty, Self.colimaBinary != nil {
+            hogs.append(Hog(id: "colima", title: "Colima VM (Docker)",
+                            tip: "A Linux VM with its RAM reserved for as long as it runs, even with no container doing anything. `colima stop` frees it; `colima start` brings Docker back.",
+                            memory: Self.colimaMemory() ?? 0, pids: vms))
+        }
         return hogs
+    }
+
+    static var colimaBinary: String? {
+        ["/opt/homebrew/bin/colima", "/usr/local/bin/colima"].first { FileManager.default.isExecutableFile(atPath: $0) }
+    }
+
+    /// RAM the VM reserves, from `~/.colima/default/colima.yaml` (`memory: 6` = 6 GiB). The VM process's
+    /// own RSS can't be told apart from other apps' Virtualization VMs, so the configured size is the honest number.
+    static func colimaMemory(config: URL = URL.home.appendingPathComponent(".colima/default/colima.yaml")) -> Int64? {
+        guard let text = try? String(contentsOf: config, encoding: .utf8) else { return nil }
+        return parseColimaMemory(text)
+    }
+
+    static func parseColimaMemory(_ yaml: String) -> Int64? {
+        for line in yaml.split(separator: "\n") where line.hasPrefix("memory:") {
+            let value = line.dropFirst("memory:".count).trimmingCharacters(in: .whitespaces)
+            if let gib = Double(value) { return Int64(gib * 1_073_741_824) }
+        }
+        return nil
     }
 
     /// `ps -c` shows only "java", so match on the full command line.
@@ -214,6 +239,7 @@ public enum DevMemoryHogs {
     public static func stop(_ hog: Hog) {
         switch hog.id {
         case "simulators": _ = Shell.run(["/usr/bin/xcrun", "simctl", "shutdown", "all"])
+        case "colima": if let colima = colimaBinary { _ = Shell.run([colima, "stop"]) }   // TERM on the hostagent would leave the VM half-stopped
         default: hog.pids.forEach { kill($0, SIGTERM) }   // graceful: daemons exit cleanly on TERM
         }
     }

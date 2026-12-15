@@ -264,4 +264,12 @@ final class DustpanCoreTests: XCTestCase {
         XCTAssertLessThanOrEqual(s.memoryUsed, s.memoryTotal)
         XCTAssertFalse(ProcessList.all().isEmpty)
     }
+
+    // MARK: Dev memory hogs
+
+    func testParsesColimaMemoryInGiB() {
+        XCTAssertEqual(DevMemoryHogs.parseColimaMemory("cpu: 4\ndisk: 40\nmemory: 6\n"), 6 * 1_073_741_824)
+        XCTAssertEqual(DevMemoryHogs.parseColimaMemory("memory: 1.5"), 1_610_612_736)
+        XCTAssertNil(DevMemoryHogs.parseColimaMemory("cpu: 4\n"))
+    }
 }
